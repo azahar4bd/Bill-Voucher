@@ -36,7 +36,13 @@ export function useAutoSync(notify: Notify): SyncStatus {
         return;
       }
       emitStatus('syncing');
-      const result = await reconcileAutoSync(code);
+      let result;
+      try {
+        result = await reconcileAutoSync(code);
+      } catch {
+        emitStatus('error');
+        return;
+      }
       if (cancelled) return;
 
       if (result === 'pulled') {

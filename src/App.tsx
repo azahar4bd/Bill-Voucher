@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Building2,
+  CalendarCheck,
   Cloud,
   FileDown,
   FileText,
@@ -15,6 +16,19 @@ import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { AddBankModal } from './components/AddBankModal';
 import { CloudSyncPanel } from './components/CloudSyncPanel';
+import { DayClosePanel } from './components/DayClosePanel';
+import {
+  DAY_CLOSE_HISTORY_EVENT,
+  emptyNextDay,
+  hasDayActivity,
+  localDateString,
+  makeRecord,
+  readDayCloseHistory,
+  recoverPendingDayClose,
+  saveDayChange,
+  type DayCloseRecord,
+  type DaySnapshot,
+} from './utils/dayClose';
 import { useAutoSync } from './hooks/useAutoSync';
 import { scheduleAutoPush } from './utils/autoSync';
 import { BankTransferPrintView, BankTransferSheet } from './components/BankTransferSheet';
@@ -107,6 +121,20 @@ function normalizeBankBlock(block: BankTransferBlock): BankTransferBlock {
 }
 
 export function App() {
+  // Recovery must happen before the individual sheet states read localStorage.
+  const [dayInit] = useState(() => {
+    try {
+      const recovered = recoverPendingDayClose();
+      if (recovered) scheduleAutoPush();
+      return { history: readDayCloseHistory(), recovered, error: '' };
+    } catch {
+      return { history: [] as DayCloseRecord[], recovered: false, error: 'ক্লোজের ইতিহাস পড়া বা অসম্পূর্ণ কাজ ঠিক করা যায়নি। JSON ব্যাকআপ পরীক্ষা করুন।' };
+    }
+  });
+  const [dayHistory, setDayHistory] = useState<DayCloseRecord[]>(dayInit.history);
+  const [dayHistoryError, setDayHistoryError] = useState(dayInit.error);
+  const [isDayCloseOpen, setIsDayCloseOpen] = useState(false);
+  const [sheetRevision, setSheetRevision] = useState(0);
   const [profiles, setProfiles] = useState<BankProfile[]>(loadInitialProfiles);
   const [selectedProfileName, setSelectedProfileName] = useState<string>('');
   const [profileNameInput, setProfileNameInput] = useState<string>('');
@@ -271,6 +299,65 @@ export function App() {
   };
 
   const syncStatus = useAutoSync(showToast);
+
+  useEffect(() => {
+    if (dayInit.recovered) showToast('অসম্পূর্ণ ক্লোজ থেকে আগের হিসাব উদ্ধার করা হয়েছে।', 'warning');
+    const refreshHistory = () => {
+      try {
+        setDayHistory(readDayCloseHistory());
+        setDayHistoryError('');
+      } catch {
+        setDayHistoryError('ক্লোজের ইতিহাস পড়া যাচ্ছে না। JSON ব্যাকআপ পরীক্ষা করুন।');
+      }
+    };
+    window.addEventListener(DAY_CLOSE_HISTORY_EVENT, refreshHistory);
+    return () => window.removeEventListener(DAY_CLOSE_HISTORY_EVENT, refreshHistory);
+  }, []);
+
+  const currentDay: DaySnapshot = {
+    billPayment: billPaymentData,
+    bankTransfer: bankTransferData,
+    monthlyVoucher: monthlyVoucherData,
+    vatChallan: vatChallanData,
+    taxChallan: taxChallanData,
+  };
+
+  const applyDaySnapshot = (snapshot: DaySnapshot, history: DayCloseRecord[]) => {
+    setBillPaymentData(snapshot.billPayment);
+    setBankTransferData(snapshot.bankTransfer);
+    setMonthlyVoucherData(snapshot.monthlyVoucher);
+    setVatChallanData(snapshot.vatChallan);
+    setTaxChallanData(snapshot.taxChallan);
+    setDayHistory(history);
+    setSheetRevision((revision) => revision + 1); // Clear unsaved editor drafts too.
+    scheduleAutoPush();
+  };
+
+  const changeDay = (record: DayCloseRecord, next: DaySnapshot) => {
+    if (dayHistoryError) throw new Error(dayHistoryError);
+    try {
+      const history = saveDayChange(record, next);
+      applyDaySnapshot(next, history);
+    } catch (error) {
+      // A failed multi-key write retains its backup even when rollback fails.
+      try { setDayHistory(readDayCloseHistory()); } catch { /* Keep existing display. */ }
+      throw new Error(error instanceof Error && /ইতিহাস|ক্লোজ/.test(error.message)
+        ? error.message
+        : 'সংরক্ষণ করা যায়নি। জায়গা বা ব্রাউজার স্টোরেজ পরীক্ষা করুন; পেইজ রিফ্রেশ করে হিসাব দেখুন।');
+    }
+  };
+
+  const closeDay = (date: string) => {
+    if (!hasDayActivity(currentDay)) throw new Error('ক্লোজ করার মতো সংরক্ষিত হিসাব নেই।');
+    changeDay(makeRecord(currentDay, date, 'day-close'), emptyNextDay(currentDay));
+    showToast('দিন ক্লোজ হয়েছে। হিসাব ইতিহাসে সংরক্ষিত; ক্লাউড চালু থাকলে সিঙ্ক হবে।');
+  };
+
+  const restoreDay = (record: DayCloseRecord) => {
+    // The work being replaced is itself archived before restoring anything.
+    changeDay(makeRecord(currentDay, localDateString(), 'restore-backup'), record.snapshot);
+    showToast('হিসাব ফেরত এসেছে। আগের বর্তমান হিসাব ইতিহাসে ব্যাকআপ আছে।');
+  };
 
   const persistProfiles = (next: BankProfile[]) => {
     setProfiles(next);
@@ -739,10 +826,18 @@ export function App() {
           ))}
         </div>
 
+        <div className="bg-[#F5F9F6] border-b border-[#DCE3DF] px-4 lg:px-6 py-2 flex items-center justify-between gap-3">
+          <button type="button" onClick={() => setIsDayCloseOpen(true)} className="inline-flex items-center gap-2 rounded-md border border-[#006633] bg-white px-3 py-2 text-sm font-semibold text-[#006633] hover:bg-[#E8F5ED] cursor-pointer">
+            <CalendarCheck className="w-4 h-4" /> দিন ক্লোজ / ইতিহাস
+          </button>
+          <span className="text-xs text-[#5B6962]">{dayHistoryError || `${dayHistory.length}টি সংরক্ষিত হিসাব`}</span>
+        </div>
+
         {/* Main Workspace */}
         {activePage === 'BILL_PAYMENT' && (
           <main className="app-workspace compact-ui flex-1 max-w-[1600px] w-full mx-auto px-3 lg:px-5 py-3">
             <BillPaymentSheet
+              key={sheetRevision}
               data={billPaymentData}
               onChange={updateBillPaymentData}
               onPrint={handlePrint}
@@ -754,6 +849,7 @@ export function App() {
         {activePage === 'BANK_TRANSFER' && (
           <main className="app-workspace compact-ui flex-1 max-w-[1600px] w-full mx-auto px-3 lg:px-5 py-3">
             <BankTransferSheet
+              key={sheetRevision}
               data={bankTransferData}
               profiles={profiles}
               onChange={updateBankTransferData}
@@ -767,6 +863,7 @@ export function App() {
         {activePage === 'MONTHLY_VOUCHER' && (
           <main className="app-workspace compact-ui flex-1 max-w-[1600px] w-full mx-auto px-3 lg:px-5 py-3">
             <MonthlyVoucherSheet
+              key={sheetRevision}
               data={monthlyVoucherData}
               onChange={updateMonthlyVoucherData}
               onPrint={handlePrint}
@@ -778,6 +875,7 @@ export function App() {
         {activePage === 'VAT_CHALLAN' && (
           <main className="app-workspace compact-ui flex-1 max-w-[1600px] w-full mx-auto px-3 lg:px-5 py-3">
             <ChallanSheet
+              key={`vat-${sheetRevision}`}
               mode="VAT"
               data={vatChallanData}
               monthlyVoucherData={monthlyVoucherData}
@@ -791,6 +889,7 @@ export function App() {
         {activePage === 'TAX_CHALLAN' && (
           <main className="app-workspace compact-ui flex-1 max-w-[1600px] w-full mx-auto px-3 lg:px-5 py-3">
             <ChallanSheet
+              key={`tax-${sheetRevision}`}
               mode="TAX"
               data={taxChallanData}
               monthlyVoucherData={monthlyVoucherData}
@@ -1404,6 +1503,18 @@ export function App() {
           </div>
         )}
       </div>
+
+      {isDayCloseOpen && (
+        <DayClosePanel
+          current={currentDay}
+          history={dayHistory}
+          historyError={dayHistoryError}
+          syncStatus={syncStatus}
+          onCloseDay={closeDay}
+          onRestore={restoreDay}
+          onDismiss={() => setIsDayCloseOpen(false)}
+        />
+      )}
 
       {isSyncOpen && (
         <CloudSyncPanel

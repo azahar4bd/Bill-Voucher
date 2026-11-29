@@ -33,6 +33,12 @@ Repository setting required once: **Settings → Pages → Build and deployment 
 
 `vite.config.ts` uses relative asset paths (`base: './'`) so the built app works from the GitHub Pages project subpath.
 
+## দিন ক্লোজ / হিসাবের ইতিহাস
+
+Use **দিন ক্লোজ / ইতিহাস**, choose the accounting date, and confirm **দিন ক্লোজ করুন**. A complete snapshot of the five saved accounting sheets (Bill Payment, Bank Transfer, Monthly Voucher, VAT and Tax Challan) is archived before their transaction entries and challan dates/numbers are cleared. Titles, saved bank profiles, voucher rate settings, challan codes, district and branch stay in place. BEFTN/RTGS entry fields are not part of this close. Save unfinished drafts first; they are not included. Multiple closes on the same date are stored separately.
+
+Open a history item to see each saved sheet. **এই হিসাব ফেরত আনুন** replaces the five current sheets only after confirmation, first saving a backup of the current sheets in history. A local recovery journal restores the backed-up sheets if a close or restore is interrupted. Records are included in JSON export/import and, when a workspace code is configured, in cloud sync. The existing sync uses last-write-wins for active sheets; avoid simultaneous edits on different devices, wait for sync to complete, and keep JSON backups. History merging is best-effort, not a replacement for a transactional ledger or backup. A close is refused without clearing data when the combined sync payload approaches the API's size limit (950,000 characters), or if browser storage cannot save the backup.
+
 ## Cross-device sync (Neon)
 
 The **Sync** button in the app header opens a panel with two options:
