@@ -48,7 +48,13 @@ export function CloudSyncPanel({ onClose, notify }: CloudSyncPanelProps) {
     const delay = firstRun.current ? 0 : 800;
     firstRun.current = false;
     const timer = window.setTimeout(async () => {
-      const result = await reconcileAutoSync(trimmedCode);
+      let result;
+      try {
+        result = await reconcileAutoSync(trimmedCode);
+      } catch {
+        emitStatus('error');
+        return;
+      }
       if (cancelled) return;
       setLastSync(formatTime(getLastSyncedAt(trimmedCode)));
       if (result === 'pulled') {

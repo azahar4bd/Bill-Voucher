@@ -2,7 +2,7 @@
 
 @layer base {
   body {
-    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', 'HindSiliguriLocal', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: #f4f6f5;
     color: #131c18;
     -webkit-font-smoothing: antialiased;
